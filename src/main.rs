@@ -259,7 +259,13 @@ impl EventHandler for Handler {
                 }
                 "globetrotters" => commands::globetrotters::run(&ctx, &command.data.options),
                 "register" => {
-                    commands::register::run(&ctx, &command.data.options, self.config.clone()).await
+                    commands::register::run(
+                        &ctx,
+                        &command.data.options,
+                        self.config.clone(),
+                        &command.user,
+                    )
+                    .await
                 }
                 "unregister" => {
                     commands::unregister::run(

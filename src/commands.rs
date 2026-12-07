@@ -524,9 +524,17 @@ pub mod register {
         ctx: &serenity::prelude::Context,
         options: &[CommandDataOption],
         config: Arc<Config>,
+        invoking_user: &serenity::all::User,
     ) -> Result<CreateInteractionResponseMessage> {
-        let riot_api = RiotApi::new(&config.riot_api_token);
         let pool = &config.pool;
+        let invoking_user_id_str = invoking_user.id.get().to_string();
+        if !db::is_admin(pool, &invoking_user_id_str).await? {
+            return Ok(CreateInteractionResponseMessage::new()
+                .content("⛔ Only administrators can register users.")
+                .ephemeral(true));
+        }
+
+        let riot_api = RiotApi::new(&config.riot_api_token);
 
         let user_id = match options.iter().find(|o| o.name == "user") {
             Some(user_option) => match &user_option.value {
@@ -596,10 +604,12 @@ pub mod register {
         .await?;
 
         // Return a success message
-        Ok(CreateInteractionResponseMessage::new().content(format!(
-            "Successfully registered Discord user '{}' with Riot account '{}'.",
-            user.name, summoner_name_lower
-        )))
+        Ok(CreateInteractionResponseMessage::new()
+            .content(format!(
+                "Successfully registered Discord user '{}' with Riot account '{}'.",
+                user.name, summoner_name_lower
+            ))
+            .ephemeral(true))
     }
 }
 
