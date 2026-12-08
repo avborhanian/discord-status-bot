@@ -420,7 +420,7 @@ async fn main() -> Result<()> {
     let file_appender = tracing_appender::rolling::daily(&config.log_path, "server.log");
     let (non_blocking_appender, _guard) = tracing_appender::non_blocking(file_appender);
     let console_layer = console_subscriber::ConsoleLayer::builder()
-        .server_addr(([0, 0, 0, 0], 5555))
+        .server_addr(([127, 0, 0, 1], 5555))
         .spawn();
 
     tracing_subscriber::registry()
