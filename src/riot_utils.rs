@@ -1,4 +1,23 @@
 use anyhow::{anyhow, Result};
+use std::time::Duration;
+
+/// Builds a `riven::RiotApi` client with connect and request timeouts so a
+/// stalled/half-open TCP socket cannot hang the background polling loop forever.
+pub fn build_riot_api(api_key: &str) -> riven::RiotApi {
+    use riven::reqwest::header::{HeaderMap, HeaderValue};
+
+    let mut default_headers = HeaderMap::new();
+    if let Ok(val) = HeaderValue::from_str(api_key) {
+        default_headers.insert(riven::RiotApiConfig::RIOT_KEY_HEADER, val);
+    }
+
+    let client_builder = riven::reqwest::ClientBuilder::new()
+        .default_headers(default_headers)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30));
+
+    riven::RiotApi::new(riven::RiotApiConfig::with_client_builder(client_builder))
+}
 
 pub struct GameId {
     pub name: String,
@@ -12,17 +31,16 @@ macro_rules! riot_api {
         let result = $response;
         match result {
             Result::Err(mut e) => {
-                let status_code = { e.status_code().clone() };
-                return match status_code {
+                let status_code = e.status_code();
+                match status_code {
                     None => Result::Err(anyhow!(
                         "{}",
                         match e.take_response() {
-                            Some(r) => {
-                                let message = r.text();
-                                let text = message.await?;
-                                text.clone()
-                            }
-                            None => String::from("<no response>"),
+                            Some(r) => r
+                                .text()
+                                .await
+                                .unwrap_or_else(|_| String::from("<unreadable response>")),
+                            None => format!("{e}"),
                         }
                     )),
                     Some(http::status::StatusCode::FORBIDDEN) => Result::Err(anyhow!(
@@ -30,32 +48,33 @@ macro_rules! riot_api {
                     )),
                     Some(http::status::StatusCode::TOO_MANY_REQUESTS) => match e.take_response() {
                         Some(r) => {
-                            let wait_time = Duration::from_secs(
-                                r.headers()
-                                    .get("retry-after")
-                                    .unwrap_or(&HeaderValue::from_str("2").unwrap())
-                                    .to_str()?
-                                    .parse::<u64>()?,
-                            ) + Duration::from_millis(
-                                (chrono::Local::now().timestamp_millis() % 1000 + 1000) as u64,
-                            );
+                            let retry_after = r
+                                .headers()
+                                .get("retry-after")
+                                .unwrap_or(&HeaderValue::from_static("2"))
+                                .to_str()
+                                .ok()
+                                .and_then(|s| s.parse::<u64>().ok())
+                                .unwrap_or(2);
+                            let wait_time = Duration::from_secs(retry_after)
+                                + Duration::from_millis(
+                                    (chrono::Local::now().timestamp_millis() % 1000 + 1000) as u64,
+                                );
                             tokio::time::sleep(wait_time).await;
-                            return Result::Err(anyhow!(
+                            Result::Err(anyhow!(
                                 "Rate limited - had to wait {} seconds",
                                 wait_time.as_secs()
-                            ));
+                            ))
                         }
                         None => {
                             tokio::time::sleep(Duration::from_secs(2)).await;
-                            return Result::Err(anyhow!(
+                            Result::Err(anyhow!(
                                 "Rate limited - didn't know what to wait, so waited 2 seconds"
-                            ));
+                            ))
                         }
                     },
-                    _s => {
-                        return Result::Err(anyhow!(e));
-                    }
-                };
+                    _s => Result::Err(anyhow!(e)),
+                }
             }
             Result::Ok(s) => Result::<_, anyhow::Error>::Ok(s),
         }

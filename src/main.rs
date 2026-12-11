@@ -413,8 +413,8 @@ async fn main() -> Result<()> {
     }));
 
     // Use config for Riot API key
-    let riot_api = RiotApi::new(&config.riot_api_token);
-    let tft_riot_api = RiotApi::new(&config.tft_riot_api_token);
+    let riot_api = riot_utils::build_riot_api(&config.riot_api_token);
+    let tft_riot_api = riot_utils::build_riot_api(&config.tft_riot_api_token);
 
     // Use config for log path
     let file_appender = tracing_appender::rolling::daily(&config.log_path, "server.log");
@@ -446,6 +446,8 @@ async fn main() -> Result<()> {
 
     let http_client = reqwest::Client::builder()
         .use_rustls_tls()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
         .connection_verbose(true)
         .build()?;
     let discord_client = Arc::new(
@@ -493,7 +495,7 @@ async fn main() -> Result<()> {
     let pool_for_backfill = config.pool.clone();
     let api_token_for_backfill = config.riot_api_token.clone();
     tokio::spawn(async move {
-        let api = RiotApi::new(&api_token_for_backfill);
+        let api = riot_utils::build_riot_api(&api_token_for_backfill);
         match db::backfill_riot_ids(&pool_for_backfill, &api).await {
             Result::Ok(count) => {
                 if count > 0 {
@@ -533,16 +535,20 @@ async fn main() -> Result<()> {
 
         // Use config for DB path
         let pool = &background_config.pool;
-        let summoners = db::fetch_summoners(pool).await?;
-        let active_summoner_names = summoners.values().cloned().collect::<HashSet<_>>(); // Collect names for puuid fetch
 
         loop {
+            let summoners = db::fetch_summoners(pool).await?;
+            let active_summoner_names = summoners.values().cloned().collect::<HashSet<_>>(); // Collect names for puuid fetch
             let summoner_puuids = db::fetch_summoner_puuids(pool, &active_summoner_names).await?;
 
             let new_start_time = get_start_time()?;
             let is_new_day = current_date < new_start_time;
 
             if is_new_day {
+                // Force a fresh status update to Discord on boot and each new day
+                // in case Discord cleared the voice channel status while empty.
+                *background_current_status.write().await = String::new();
+                *background_current_tft_status.write().await = String::new();
                 if current_date == 0 {
                     info!("Startup: scanning histories for today (since timestamp {new_start_time})");
                 } else {
@@ -1992,7 +1998,7 @@ async fn auto_trigger_highlight(
     pool: &sqlx::SqlitePool,
 ) -> Result<()> {
     let match_id = format!("NA1_{game_id}");
-    let riot_api = riven::RiotApi::new(riot_api_token);
+    let riot_api = riot_utils::build_riot_api(riot_api_token);
 
     let (start_ms, end_ms, player_name) = match commands::highlight::resolve_pentakill_highlight(
         game_id,

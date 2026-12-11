@@ -491,7 +491,6 @@ pub mod register {
     use crate::riot_utils::GameId;
     use crate::Config;
     use anyhow::{anyhow, Result};
-    use riven::RiotApi;
     use serenity::all::CommandDataOption;
     use serenity::all::CommandDataOptionValue;
     use serenity::all::CreateCommandOption;
@@ -534,7 +533,7 @@ pub mod register {
                 .ephemeral(true));
         }
 
-        let riot_api = RiotApi::new(&config.riot_api_token);
+        let riot_api = crate::riot_utils::build_riot_api(&config.riot_api_token);
 
         let user_id = match options.iter().find(|o| o.name == "user") {
             Some(user_option) => match &user_option.value {
@@ -572,7 +571,7 @@ pub mod register {
         };
 
         let tft_puuid = if !config.tft_riot_api_token.is_empty() {
-            let tft_riot_api = RiotApi::new(&config.tft_riot_api_token);
+            let tft_riot_api = crate::riot_utils::build_riot_api(&config.tft_riot_api_token);
             let tft_account = tft_riot_api
                 .account_v1()
                 .get_by_riot_id(riven::consts::RegionalRoute::AMERICAS, &name, &tag)
@@ -744,13 +743,13 @@ pub mod rank {
         caller: &User, // Pass the user who invoked the command
     ) -> Result<CreateInteractionResponseMessage> {
         // Return CreateEmbed for richer output
-        let riot_api = RiotApi::new(&config.riot_api_token);
+        let riot_api = crate::riot_utils::build_riot_api(&config.riot_api_token);
         let pool = &config.pool;
 
         let tft_api: Option<RiotApi> = if config.tft_riot_api_token.is_empty() {
             None
         } else {
-            Some(RiotApi::new(&config.tft_riot_api_token))
+            Some(crate::riot_utils::build_riot_api(&config.tft_riot_api_token))
         };
 
         let target_account_input: Option<&str> =
@@ -1376,7 +1375,7 @@ pub mod highlight {
         };
 
         let match_id = format!("NA1_{game_id}");
-        let riot_api = RiotApi::new(&config.riot_api_token);
+        let riot_api = crate::riot_utils::build_riot_api(&config.riot_api_token);
 
         let (start_ms, end_ms, player_name, is_manual) = if let Some(ref s_str) = manual_start_str {
             let start = parse_timestamp_ms(s_str).ok_or_else(|| {
